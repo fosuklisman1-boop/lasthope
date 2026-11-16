@@ -55,6 +55,15 @@ export function computeBalance(p: BalanceParts): Balance {
 }
 
 /**
+ * Withdrawal status machine: a decision is final. Only pending -> approved and
+ * pending -> rejected are allowed. Flipping an approved (paid-out) request to
+ * rejected would put the money back into the owner's available balance.
+ */
+export function canTransitionWithdrawal(from: string | null | undefined, to: string): boolean {
+    return from === 'pending' && (to === 'approved' || to === 'rejected')
+}
+
+/**
  * May an admin approve this withdrawal? Re-checks the live balance at approval
  * time. `balance.pending` already includes this request, so its own amount is
  * added back before comparing (no double-counting).

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { maxShopPrice, clampShopPrice, effectiveLimit, parseLimitSetting, computeBalance, validateShopEdit, withdrawalApproval } from './shop-rules'
+import { maxShopPrice, clampShopPrice, effectiveLimit, parseLimitSetting, computeBalance, validateShopEdit, withdrawalApproval, canTransitionWithdrawal } from './shop-rules'
 import { shopPrice } from './pricing'
 
 describe('margin cap', () => {
@@ -103,5 +103,23 @@ describe('withdrawalApproval', () => {
     expect(withdrawalApproval(bal(100, 0, 0), { amount: 10, status: 'rejected' }).ok).toBe(false)
     expect(withdrawalApproval(bal(100, 0, 0), { amount: 0, status: 'pending' }).ok).toBe(false)
     expect(withdrawalApproval(bal(100, 0, 0), { amount: Number.NaN, status: 'pending' }).ok).toBe(false)
+  })
+})
+
+describe('canTransitionWithdrawal', () => {
+  const table: [string | null | undefined, string, boolean][] = [
+    ['pending', 'approved', true],
+    ['pending', 'rejected', true],
+    ['approved', 'rejected', false],
+    ['rejected', 'approved', false],
+    ['approved', 'approved', false],
+    ['rejected', 'rejected', false],
+    ['pending', 'pending', false],
+    ['pending', 'paid', false],
+    [null, 'approved', false],
+    [undefined, 'rejected', false],
+  ]
+  it.each(table)('%s -> %s = %s', (from, to, ok) => {
+    expect(canTransitionWithdrawal(from, to)).toBe(ok)
   })
 })

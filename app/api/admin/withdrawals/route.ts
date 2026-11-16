@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { requireAdmin } from '@/lib/require-admin'
 import { logAudit } from '@/lib/audit'
 import { loadShopBalance } from '@/lib/shop-data'
-import { withdrawalApproval } from '@/lib/shop-rules'
+import { withdrawalApproval, canTransitionWithdrawal } from '@/lib/shop-rules'
 
 export const dynamic = 'force-dynamic'
 
@@ -27,12 +27,8 @@ export async function GET(request: NextRequest) {
         const { data: withdrawals, error: wError } = await query
 
         if (wError) {
-            console.error('[AdminWithdrawalsFetch] Error:', wError)
-            return NextResponse.json({ 
-                error: wError.message,
-                details: wError.details,
-                hint: wError.hint
-            }, { status: 500 })
+            console.error('[AdminWithdrawalsFetch] Error:', wError.code)
+            return NextResponse.json({ error: 'Could not load withdrawals' }, { status: 500 })
         }
 
         // Manual join to avoid relationship cache issues
@@ -58,8 +54,8 @@ export async function GET(request: NextRequest) {
             technical_note: 'Manual data aggregation applied to bypass join errors'
         })
     } catch (error: any) {
-        console.error('[AdminWithdrawalsFetch] Critical Error:', error)
-        return NextResponse.json({ error: error.message || 'Internal server error' }, { status: 500 })
+        console.error('[AdminWithdrawalsFetch] Critical Error:', error?.code ?? 'unknown')
+        return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
     }
 }
 
@@ -80,17 +76,23 @@ export async function PATCH(request: NextRequest) {
             return NextResponse.json({ error: 'Invalid status' }, { status: 400 })
         }
 
+        const { data: current, error: curErr } = await (supabaseService as any)
+            .from('withdrawals').select('id, user_id, amount, status').eq('id', id).maybeSingle()
+        if (curErr) {
+            console.error('[AdminWithdrawals] load failed:', curErr.code)
+            return NextResponse.json({ error: 'Could not load the withdrawal' }, { status: 500 })
+        }
+        if (!current) return NextResponse.json({ error: 'Withdrawal not found' }, { status: 404 })
+
+        // A decision is final: only pending -> approved|rejected. Rejecting an
+        // approved (paid-out) request would return the money to the balance.
+        if (!canTransitionWithdrawal(current.status, status)) {
+            return NextResponse.json({ error: 'This withdrawal is no longer pending.' }, { status: 409 })
+        }
+
         // Approval re-checks the live shop balance: a request may have been
         // created before earnings were reversed, or slipped past the user route.
         if (status === 'approved') {
-            const { data: current, error: curErr } = await (supabaseService as any)
-                .from('withdrawals').select('id, user_id, amount, status').eq('id', id).maybeSingle()
-            if (curErr) {
-                console.error('[AdminWithdrawals] load failed:', curErr.code)
-                return NextResponse.json({ error: 'Could not load the withdrawal' }, { status: 500 })
-            }
-            if (!current) return NextResponse.json({ error: 'Withdrawal not found' }, { status: 404 })
-
             const { data: shops } = await (supabaseService as any).from('shops').select('id').eq('user_id', current.user_id)
             const shopId = shops?.[0]?.id as string | undefined
             if (!shopId) return NextResponse.json({ error: 'This user has no shop, so the withdrawal cannot be approved.' }, { status: 400 })
@@ -106,7 +108,9 @@ export async function PATCH(request: NextRequest) {
             if (!check.ok) return NextResponse.json({ error: check.error }, { status: 400 })
         }
 
-        let update = (supabaseService as any)
+        // Pinned to 'pending' for every transition, so a concurrent decision
+        // cannot be overwritten (zero rows -> PGRST116 -> 409).
+        const { data, error } = await (supabaseService as any)
             .from('withdrawals')
             .update({
                 status,
@@ -114,9 +118,9 @@ export async function PATCH(request: NextRequest) {
                 updated_at: new Date().toISOString()
             })
             .eq('id', id)
-        // Only a still-pending request is approved (guards a concurrent second approval).
-        if (status === 'approved') update = update.eq('status', 'pending')
-        const { data, error } = await update.select().single()
+            .eq('status', 'pending')
+            .select()
+            .single()
 
         if (error) {
             if (error.code === 'PGRST116') {
