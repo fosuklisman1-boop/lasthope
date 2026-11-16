@@ -55,7 +55,8 @@ export async function GET(request: NextRequest) {
             }
         })
     } catch (error: any) {
-        return NextResponse.json({ error: error.message }, { status: 500 })
+        console.error('[withdrawals] GET failed:', error?.code ?? 'unknown')
+        return NextResponse.json({ error: 'Could not load withdrawals' }, { status: 500 })
     }
 }
 
@@ -75,7 +76,7 @@ export async function POST(request: NextRequest) {
         const body = await request.json()
         const { amount, paymentMethod, paymentDetails } = body
 
-        if (!amount || amount <= 0) {
+        if (typeof amount !== 'number' || !Number.isFinite(amount) || amount <= 0) {
             return NextResponse.json({ error: 'Invalid amount' }, { status: 400 })
         }
 
@@ -131,7 +132,11 @@ export async function POST(request: NextRequest) {
         // The DB enforces "one pending withdrawal per user" via a unique index
         // (withdrawals_one_pending_per_user), so a concurrent request that slips
         // past the hasPending check above is rejected here instead (M4).
-        const { data, error } = await supabase
+        // Service-role insert: the user-session insert depended on an RLS policy
+        // that let a shop owner insert any amount directly, bypassing the checks
+        // above. That policy is dropped by
+        // migrations/20261117_drop_withdrawals_user_insert_policy.sql.
+        const { data, error } = await svc
             .from('withdrawals')
             .insert({
                 user_id: user.id,
@@ -154,6 +159,7 @@ export async function POST(request: NextRequest) {
 
         return NextResponse.json({ success: true, withdrawal: data })
     } catch (error: any) {
-        return NextResponse.json({ error: error.message }, { status: 500 })
+        console.error('[withdrawals] POST failed:', error?.code ?? 'unknown')
+        return NextResponse.json({ error: 'Could not create the withdrawal request' }, { status: 500 })
     }
 }

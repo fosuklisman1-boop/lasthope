@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { maxShopPrice, clampShopPrice, effectiveLimit, parseLimitSetting, computeBalance, validateShopEdit } from './shop-rules'
+import { maxShopPrice, clampShopPrice, effectiveLimit, parseLimitSetting, computeBalance, validateShopEdit, withdrawalApproval } from './shop-rules'
 import { shopPrice } from './pricing'
 
 describe('margin cap', () => {
@@ -77,4 +77,31 @@ describe('validateShopEdit', () => {
         expect(validateShopEdit({ logo_url: 'https://x.test/a.png' }).ok).toBe(false)
         expect(validateShopEdit({ description: 'x'.repeat(301) }).ok).toBe(false)
     })
+})
+
+describe('withdrawalApproval', () => {
+  const bal = (orderProfit: number, withdrawn: number, pending: number) =>
+    computeBalance({ orderProfit, ledger: 0, withdrawn, pending })
+
+  it('approves a pending withdrawal that fits the balance (its own pending amount is not double-counted)', () => {
+    expect(withdrawalApproval(bal(100, 0, 100), { amount: 100, status: 'pending' })).toEqual({ ok: true })
+    expect(withdrawalApproval(bal(100, 20, 50), { amount: 50, status: 'pending' })).toEqual({ ok: true })
+  })
+
+  it('refuses when the amount exceeds what the shop has earned', () => {
+    const r = withdrawalApproval(bal(30, 0, 500), { amount: 500, status: 'pending' })
+    expect(r.ok).toBe(false)
+    if (!r.ok) expect(r.error).toMatch(/exceeds/i)
+  })
+
+  it('refuses when approved withdrawals already used the earnings', () => {
+    expect(withdrawalApproval(bal(100, 80, 50), { amount: 50, status: 'pending' }).ok).toBe(false)
+  })
+
+  it('refuses a non-pending withdrawal and invalid amounts', () => {
+    expect(withdrawalApproval(bal(100, 0, 0), { amount: 10, status: 'approved' }).ok).toBe(false)
+    expect(withdrawalApproval(bal(100, 0, 0), { amount: 10, status: 'rejected' }).ok).toBe(false)
+    expect(withdrawalApproval(bal(100, 0, 0), { amount: 0, status: 'pending' }).ok).toBe(false)
+    expect(withdrawalApproval(bal(100, 0, 0), { amount: Number.NaN, status: 'pending' }).ok).toBe(false)
+  })
 })

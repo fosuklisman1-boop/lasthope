@@ -54,7 +54,26 @@ export function computeBalance(p: BalanceParts): Balance {
     }
 }
 
-const SHOP_SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
+/**
+ * May an admin approve this withdrawal? Re-checks the live balance at approval
+ * time. `balance.pending` already includes this request, so its own amount is
+ * added back before comparing (no double-counting).
+ */
+export function withdrawalApproval(
+    balance: Balance,
+    w: { amount: number; status: string | null | undefined },
+): { ok: true } | { ok: false; error: string } {
+    if (w.status !== 'pending') return { ok: false, error: 'Only pending withdrawals can be approved.' }
+    const amount = Number(w.amount)
+    if (!Number.isFinite(amount) || amount <= 0) return { ok: false, error: 'This withdrawal has an invalid amount.' }
+    const room = round2(balance.available + amount)
+    if (amount > room) {
+        return { ok: false, error: `The amount (GHS ${amount.toFixed(2)}) exceeds the shop's available balance (GHS ${Math.max(0, room).toFixed(2)}).` }
+    }
+    return { ok: true }
+}
+
+const SHOP_SLUG_RE =/^[a-z0-9]+(?:-[a-z0-9]+)*$/
 
 export interface ShopEdit {
     name?: string

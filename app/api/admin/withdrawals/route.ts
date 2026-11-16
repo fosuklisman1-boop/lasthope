@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireAdmin } from '@/lib/require-admin'
 import { logAudit } from '@/lib/audit'
+import { loadShopBalance } from '@/lib/shop-data'
+import { withdrawalApproval } from '@/lib/shop-rules'
 
 export const dynamic = 'force-dynamic'
 
@@ -78,7 +80,33 @@ export async function PATCH(request: NextRequest) {
             return NextResponse.json({ error: 'Invalid status' }, { status: 400 })
         }
 
-        const { data, error } = await supabaseService
+        // Approval re-checks the live shop balance: a request may have been
+        // created before earnings were reversed, or slipped past the user route.
+        if (status === 'approved') {
+            const { data: current, error: curErr } = await (supabaseService as any)
+                .from('withdrawals').select('id, user_id, amount, status').eq('id', id).maybeSingle()
+            if (curErr) {
+                console.error('[AdminWithdrawals] load failed:', curErr.code)
+                return NextResponse.json({ error: 'Could not load the withdrawal' }, { status: 500 })
+            }
+            if (!current) return NextResponse.json({ error: 'Withdrawal not found' }, { status: 404 })
+
+            const { data: shops } = await (supabaseService as any).from('shops').select('id').eq('user_id', current.user_id)
+            const shopId = shops?.[0]?.id as string | undefined
+            if (!shopId) return NextResponse.json({ error: 'This user has no shop, so the withdrawal cannot be approved.' }, { status: 400 })
+
+            let balance
+            try {
+                balance = await loadShopBalance(supabaseService, shopId, current.user_id)
+            } catch (e: any) {
+                console.error('[AdminWithdrawals] balance check failed:', e?.message)
+                return NextResponse.json({ error: 'Could not verify the shop balance. Try again shortly.' }, { status: 503 })
+            }
+            const check = withdrawalApproval(balance, { amount: Number(current.amount), status: current.status })
+            if (!check.ok) return NextResponse.json({ error: check.error }, { status: 400 })
+        }
+
+        let update = (supabaseService as any)
             .from('withdrawals')
             .update({
                 status,
@@ -86,10 +114,16 @@ export async function PATCH(request: NextRequest) {
                 updated_at: new Date().toISOString()
             })
             .eq('id', id)
-            .select()
-            .single()
+        // Only a still-pending request is approved (guards a concurrent second approval).
+        if (status === 'approved') update = update.eq('status', 'pending')
+        const { data, error } = await update.select().single()
 
-        if (error) throw error
+        if (error) {
+            if (error.code === 'PGRST116') {
+                return NextResponse.json({ error: 'This withdrawal is no longer pending.' }, { status: 409 })
+            }
+            throw error
+        }
 
         // If approved, you might want to create a notification for the user
         if (status === 'approved' || status === 'rejected') {
@@ -115,6 +149,7 @@ export async function PATCH(request: NextRequest) {
 
         return NextResponse.json({ success: true, withdrawal: data })
     } catch (error: any) {
-        return NextResponse.json({ error: error.message }, { status: 500 })
+        console.error('[AdminWithdrawals] update failed:', error?.code ?? error?.message)
+        return NextResponse.json({ error: 'Failed to update the withdrawal' }, { status: 500 })
     }
 }
