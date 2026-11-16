@@ -164,12 +164,9 @@ export async function POST(request: NextRequest) {
             },
         })
     } catch (error: any) {
-        console.error('Purchase error:', error)
-        return NextResponse.json({
-            error: 'Internal server error',
-            details: error.message,
-            supabaseError: error.code
-        }, { status: 500 })
+        // Log only the code: the error object can carry query details and PII.
+        console.error('Purchase error:', error?.code ?? (error instanceof Error ? error.name : 'unknown'))
+        return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
     }
 }
 
