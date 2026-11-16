@@ -1,54 +1,80 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { sendWelcomeEmail, sendAdminNewUserAlert } from '@/lib/email-service'
 import { sendWelcomeSMS } from '@/lib/sms-service'
+import { createServerClient } from '@/lib/supabase'
+import { checkRateLimit, getTrustedClientIp } from '@/lib/rate-limit'
+import { decideWelcome, isRecentSignup, normalizeSignupEmail } from '@/lib/welcome-gate'
+
+export const dynamic = 'force-dynamic'
+
+const ONCE_WINDOW_SECONDS = 7 * 24 * 60 * 60
+
+// Same answer for unknown, old, already-welcomed and freshly-welcomed users so
+// the route cannot be used to enumerate accounts.
+const accepted = () => NextResponse.json({ ok: true }, { status: 202 })
 
 /**
- * API route to send welcome email after user signup.
- * Also sends admin notification about new user registration.
- * This is called from the client after successful signup.
+ * Sends the welcome email/SMS and the admin new-user alert right after signup.
+ * Called anonymously from app/auth/signup. Only the email in the body is used:
+ * it must belong to a `users` row created in the last 15 minutes, and each user
+ * is welcomed at most once. Name and phone come from the DB row.
  */
 export async function POST(request: NextRequest) {
     try {
-        const body = await request.json()
-        const { email, firstName, lastName, phoneNumber } = body
-
-        if (!email || !firstName) {
+        const ip = getTrustedClientIp(request)
+        const ipLimit = await checkRateLimit(`welcome-ip:${ip}`, 5, 600)
+        if (!ipLimit.allowed) {
             return NextResponse.json(
-                { error: 'Email and firstName are required' },
-                { status: 400 }
+                { error: 'Too many requests. Please try again later.' },
+                { status: 429, headers: { 'Retry-After': String(ipLimit.retryAfterSeconds) } }
             )
         }
 
-        // Send welcome email to user
-        const welcomeResult = await sendWelcomeEmail(email, firstName)
+        let body: any = null
+        try { body = await request.json() } catch { return accepted() }
+        const email = normalizeSignupEmail(body?.email)
+        if (!email) return accepted()
 
+        const supabase = createServerClient()
+        const { data: userRow } = await (supabase as any)
+            .from('users')
+            .select('id, email, first_name, last_name, phone_number, created_at')
+            .eq('email', email)
+            .maybeSingle()
+
+        const now = new Date()
+        // Only spend the once-per-user slot for a genuinely recent signup.
+        let firstSend = false
+        if (userRow && isRecentSignup(userRow.created_at, now)) {
+            firstSend = (await checkRateLimit(`welcome-once:${userRow.id}`, 1, ONCE_WINDOW_SECONDS)).allowed
+        }
+
+        const decision = decideWelcome({ user: userRow ?? null, now, firstSend })
+        if (!decision.send) return accepted()
+
+        const firstName: string = userRow.first_name || 'Customer'
+        const toEmail: string = userRow.email || email
+
+        const welcomeResult = await sendWelcomeEmail(toEmail, firstName)
         if (!welcomeResult.success) {
-            console.error('[WelcomeEmail] Failed to send:', welcomeResult.error)
+            console.error('[WelcomeEmail] Failed to send welcome email')
         }
 
-        // Send welcome SMS to user (non-blocking)
-        if (phoneNumber) {
-            sendWelcomeSMS(phoneNumber, firstName)
-                .catch((err: Error) => console.error('[WelcomeEmail] Welcome SMS failed:', err))
+        if (userRow.phone_number) {
+            sendWelcomeSMS(userRow.phone_number, firstName)
+                .catch(() => console.error('[WelcomeEmail] Welcome SMS failed'))
         }
 
-        // Send admin notification about new user (non-blocking)
         sendAdminNewUserAlert({
             firstName,
-            lastName: lastName || '',
-            email,
-            phoneNumber: phoneNumber || 'Not provided'
-        }).catch((err: Error) => console.error('[WelcomeEmail] Admin notification failed:', err))
+            lastName: userRow.last_name || '',
+            email: toEmail,
+            phoneNumber: userRow.phone_number || 'Not provided',
+        }).catch(() => console.error('[WelcomeEmail] Admin notification failed'))
 
-        return NextResponse.json({
-            success: true,
-            messageId: welcomeResult.messageId
-        })
+        return accepted()
     } catch (error: any) {
-        console.error('[WelcomeEmail] Error:', error)
-        return NextResponse.json(
-            { error: error.message || 'Internal server error' },
-            { status: 500 }
-        )
+        console.error('[WelcomeEmail] Error:', error?.message)
+        return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
     }
 }

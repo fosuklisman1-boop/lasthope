@@ -76,15 +76,12 @@ export default function SignupPage() {
                 return
             }
 
+            // The server looks the new account up by email and uses the stored
+            // name/phone; nothing else from the client is trusted.
             fetch('/api/emails/welcome', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    email: formData.email,
-                    firstName: formData.firstName,
-                    lastName: formData.lastName,
-                    phoneNumber: phoneValidation.normalizedNumber
-                })
+                body: JSON.stringify({ email: formData.email })
             }).catch(err => console.error('Welcome email error:', err))
 
             if (data?.session) {
