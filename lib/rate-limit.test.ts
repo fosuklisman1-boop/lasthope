@@ -6,7 +6,7 @@ vi.mock('./supabase', () => ({
   supabase: {},
 }))
 
-import { getTrustedClientIp } from './rate-limit'
+import { getTrustedClientIp, getClientIp } from './rate-limit'
 
 function req(headers: Record<string,string>) {
   return { headers: { get: (k: string) => headers[k.toLowerCase()] ?? null } } as unknown as Request
@@ -22,5 +22,14 @@ describe('getTrustedClientIp', () => {
   })
   it('ignores spoofed leftmost x-forwarded-for when a trusted header exists', () => {
     expect(getTrustedClientIp(req({ 'x-vercel-forwarded-for': '9.9.9.9', 'x-forwarded-for': 'evil' }))).toBe('9.9.9.9')
+  })
+})
+
+describe('getClientIp (legacy name, now the trusted implementation)', () => {
+  it('never returns the client-controlled left-most x-forwarded-for entry', () => {
+    expect(getClientIp(req({ 'x-forwarded-for': '6.6.6.6, 203.0.113.7' }))).toBe('203.0.113.7')
+  })
+  it('prefers the platform header over x-forwarded-for', () => {
+    expect(getClientIp(req({ 'x-forwarded-for': '6.6.6.6', 'x-vercel-forwarded-for': '9.9.9.9' }))).toBe('9.9.9.9')
   })
 })

@@ -1,4 +1,5 @@
 import { createServerClient } from './supabase'
+import { clientIpFromHeaders } from './client-ip'
 
 export interface RateLimitResult {
     allowed: boolean
@@ -36,20 +37,18 @@ export async function checkRateLimit(key: string, maxAttempts: number, windowSec
     }
 }
 
-/** Best-effort client IP, for rate-limiting unauthenticated routes. */
-export function getClientIp(request: Request): string {
-    const forwarded = request.headers.get('x-forwarded-for')
-    if (forwarded) return forwarded.split(',')[0].trim()
-    return request.headers.get('x-real-ip') || 'unknown'
+/**
+ * Trusted client IP for IP-keyed rate limits. On Vercel, x-vercel-forwarded-for
+ * and x-real-ip are set by the platform proxy and cannot be spoofed by the
+ * client; otherwise the RIGHT-most x-forwarded-for hop is used. The left-most
+ * x-forwarded-for entry (attacker-controlled) is never used. See lib/client-ip.ts.
+ */
+export function getTrustedClientIp(request: Request): string {
+    return clientIpFromHeaders(request.headers)
 }
 
-// Trusted client IP for security-sensitive limits. On Vercel, x-vercel-forwarded-for
-// and x-real-ip are set by the platform proxy and cannot be spoofed by the client,
-// unlike the inbound x-forwarded-for (whose leftmost entry is attacker-controlled).
-export function getTrustedClientIp(request: Request): string {
-    const vercel = request.headers.get('x-vercel-forwarded-for')
-    if (vercel) return vercel.split(',')[0].trim()
-    const real = request.headers.get('x-real-ip')
-    if (real) return real.trim()
-    return 'unknown'
-}
+/**
+ * Legacy name kept for existing callers. It used to trust the left-most
+ * x-forwarded-for entry (spoofable); it is now the trusted implementation.
+ */
+export const getClientIp = getTrustedClientIp
