@@ -8,6 +8,7 @@
 // @ts-ignore - Brevo SDK doesn't have complete type definitions
 import * as SibApiV3Sdk from '@getbrevo/brevo'
 import { createClient } from '@supabase/supabase-js'
+import { escapeHtml as h, sanitizeSubject, clampName } from './email-safety'
 
 // Initialize API instance with API key
 const apiInstance = new SibApiV3Sdk.TransactionalEmailsApi()
@@ -49,7 +50,7 @@ export async function sendEmail(options: SendEmailOptions): Promise<EmailResult>
 
         sendSmtpEmail.sender = DEFAULT_SENDER
         sendSmtpEmail.to = [{ email: options.to, name: options.toName || options.to }]
-        sendSmtpEmail.subject = options.subject
+        sendSmtpEmail.subject = sanitizeSubject(options.subject)
         sendSmtpEmail.htmlContent = options.htmlContent
 
         const data = await apiInstance.sendTransacEmail(sendSmtpEmail)
@@ -78,7 +79,7 @@ function generatePremiumTemplate(title: string, content: string, accentColor: st
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta http-equiv="X-UA-Compatible" content="IE=edge">
-    <title>${title}</title>
+    <title>${h(title)}</title>
     <!--[if mso]>
     <noscript>
         <xml>
@@ -468,8 +469,9 @@ export async function sendWelcomeEmail(
     email: string,
     firstName: string
 ): Promise<EmailResult> {
+    firstName = clampName(firstName, 'Customer')
     const content = `
-        <h1 class="greeting">Welcome, ${firstName}! 🎉</h1>
+        <h1 class="greeting">Welcome, ${h(firstName)}! 🎉</h1>
         <p class="subtitle">Your premium data journey begins now</p>
         
         <p class="message-text">
@@ -542,7 +544,7 @@ export async function sendOrderSuccessEmail(
         <p class="subtitle">Your data order is being processed</p>
         
         <p class="message-text">
-            Hi ${firstName}, your order has been received and is now being processed. 
+            Hi ${h(firstName)}, your order has been received and is now being processed. 
             The data bundle will be delivered to the recipient shortly.
         </p>
         
@@ -553,19 +555,19 @@ export async function sendOrderSuccessEmail(
             </div>
             <div class="info-row">
                 <span class="info-label">Reference</span>
-                <span class="info-value">${orderDetails.referenceCode}</span>
+                <span class="info-value">${h(orderDetails.referenceCode)}</span>
             </div>
             <div class="info-row">
                 <span class="info-label">Recipient</span>
-                <span class="info-value">${orderDetails.phoneNumber}</span>
+                <span class="info-value">${h(orderDetails.phoneNumber)}</span>
             </div>
             <div class="info-row">
                 <span class="info-label">Network</span>
-                <span class="info-value">${orderDetails.network}</span>
+                <span class="info-value">${h(orderDetails.network)}</span>
             </div>
             <div class="info-row">
                 <span class="info-label">Package</span>
-                <span class="info-value">${orderDetails.size}</span>
+                <span class="info-value">${h(orderDetails.size)}</span>
             </div>
             <div class="info-row">
                 <span class="info-label">Amount Paid</span>
@@ -611,7 +613,7 @@ export async function sendOrderFailedEmail(
         <p class="subtitle">We couldn't process your order</p>
         
         <p class="message-text">
-            Hi ${firstName}, we're sorry but we were unable to complete your data order. 
+            Hi ${h(firstName)}, we're sorry but we were unable to complete your data order. 
             Please don't worry – you can file a complaint to request a refund.
         </p>
         
@@ -622,24 +624,24 @@ export async function sendOrderFailedEmail(
             </div>
             <div class="info-row">
                 <span class="info-label">Reference</span>
-                <span class="info-value">${orderDetails.referenceCode}</span>
+                <span class="info-value">${h(orderDetails.referenceCode)}</span>
             </div>
             <div class="info-row">
                 <span class="info-label">Recipient</span>
-                <span class="info-value">${orderDetails.phoneNumber}</span>
+                <span class="info-value">${h(orderDetails.phoneNumber)}</span>
             </div>
             <div class="info-row">
                 <span class="info-label">Network</span>
-                <span class="info-value">${orderDetails.network}</span>
+                <span class="info-value">${h(orderDetails.network)}</span>
             </div>
             <div class="info-row">
                 <span class="info-label">Package</span>
-                <span class="info-value">${orderDetails.size}</span>
+                <span class="info-value">${h(orderDetails.size)}</span>
             </div>
             ${orderDetails.reason ? `
             <div class="info-row">
                 <span class="info-label">Reason</span>
-                <span class="info-value" style="color: #ef4444;">${orderDetails.reason}</span>
+                <span class="info-value" style="color: #ef4444;">${h(orderDetails.reason)}</span>
             </div>
             ` : ''}
         </div>
@@ -690,7 +692,7 @@ export async function sendWalletTopupSuccessEmail(
         </div>
         
         <p class="message-text">
-            Hi ${firstName}, your wallet has been successfully credited. You can now 
+            Hi ${h(firstName)}, your wallet has been successfully credited. You can now 
             use your balance to purchase data bundles for any network.
         </p>
         
@@ -701,7 +703,7 @@ export async function sendWalletTopupSuccessEmail(
             </div>
             <div class="info-row">
                 <span class="info-label">Reference</span>
-                <span class="info-value">${reference}</span>
+                <span class="info-value">${h(reference)}</span>
             </div>
             <div class="info-row">
                 <span class="info-label">Payment Method</span>
@@ -756,7 +758,7 @@ export async function sendWalletTopupFailedEmail(
         </div>
         
         <p class="message-text">
-            Hi ${firstName}, unfortunately your wallet top-up could not be completed. 
+            Hi ${h(firstName)}, unfortunately your wallet top-up could not be completed. 
             If any amount was deducted from your account, it will be automatically 
             reversed within 24-48 hours.
         </p>
@@ -768,7 +770,7 @@ export async function sendWalletTopupFailedEmail(
             </div>
             <div class="info-row">
                 <span class="info-label">Reference</span>
-                <span class="info-value">${reference}</span>
+                <span class="info-value">${h(reference)}</span>
             </div>
             <div class="info-row">
                 <span class="info-label">Payment Method</span>
@@ -777,7 +779,7 @@ export async function sendWalletTopupFailedEmail(
             ${reason ? `
             <div class="info-row">
                 <span class="info-label">Reason</span>
-                <span class="info-value" style="color: #ef4444;">${reason}</span>
+                <span class="info-value" style="color: #ef4444;">${h(reason)}</span>
             </div>
             ` : ''}
             <div class="info-row">
@@ -834,7 +836,7 @@ export async function sendComplaintResolvedEmail(
         <p class="subtitle">There is an update on your complaint</p>
         
         <p class="message-text">
-            Hi ${firstName}, your complaint regarding order <strong>${complaintDetails.orderRef}</strong> has been updated.
+            Hi ${h(firstName)}, your complaint regarding order <strong>${h(complaintDetails.orderRef)}</strong> has been updated.
         </p>
         
         <div class="info-card">
@@ -844,18 +846,18 @@ export async function sendComplaintResolvedEmail(
             </div>
             <div class="info-row">
                 <span class="info-label">Order Reference</span>
-                <span class="info-value">${complaintDetails.orderRef}</span>
+                <span class="info-value">${h(complaintDetails.orderRef)}</span>
             </div>
             <div class="info-row">
                 <span class="info-label">Status</span>
                 <span class="info-value">
-                    <span class="status-badge ${statusBadgeClass}" style="padding: 4px 12px; font-size: 11px;">${statusText}</span>
+                    <span class="status-badge ${statusBadgeClass}" style="padding: 4px 12px; font-size: 11px;">${h(statusText)}</span>
                 </span>
             </div>
             <div class="info-row" style="flex-direction: column; align-items: flex-start; gap: 8px;">
                 <span class="info-label">Resolution Notes</span>
                 <span class="info-value" style="text-align: left; background: rgba(0,0,0,0.03); padding: 10px; border-radius: 8px; width: 100%; font-weight: 400;">
-                    ${complaintDetails.resolutionNotes || 'No additional notes provided.'}
+                    ${h(complaintDetails.resolutionNotes || 'No additional notes provided.')}
                 </span>
             </div>
         </div>
@@ -901,11 +903,11 @@ export async function sendAdminNewComplaintAlert(
             </div>
             <div class="info-row">
                 <span class="info-label">Name</span>
-                <span class="info-value">${complaintDetails.userName}</span>
+                <span class="info-value">${h(complaintDetails.userName)}</span>
             </div>
             <div class="info-row">
                 <span class="info-label">Email</span>
-                <span class="info-value">${complaintDetails.userEmail}</span>
+                <span class="info-value">${h(complaintDetails.userEmail)}</span>
             </div>
         </div>
 
@@ -916,22 +918,22 @@ export async function sendAdminNewComplaintAlert(
             </div>
             <div class="info-row">
                 <span class="info-label">Order Ref</span>
-                <span class="info-value">${complaintDetails.orderRef}</span>
+                <span class="info-value">${h(complaintDetails.orderRef)}</span>
             </div>
             <div class="info-row">
                 <span class="info-label">Priority</span>
                 <span class="info-value" style="color: ${complaintDetails.priority === 'high' ? '#ef4444' : '#f59e0b'}">
-                    ${complaintDetails.priority.toUpperCase()}
+                    ${h(complaintDetails.priority.toUpperCase())}
                 </span>
             </div>
             <div class="info-row">
                 <span class="info-label">Title</span>
-                <span class="info-value">${complaintDetails.title}</span>
+                <span class="info-value">${h(complaintDetails.title)}</span>
             </div>
             <div class="info-row" style="flex-direction: column; align-items: flex-start; gap: 8px;">
                 <span class="info-label">Description</span>
                 <span class="info-value" style="text-align: left; background: rgba(0,0,0,0.03); padding: 10px; border-radius: 8px; width: 100%; font-weight: 400;">
-                    ${complaintDetails.description}
+                    ${h(complaintDetails.description)}
                 </span>
             </div>
         </div>
@@ -987,19 +989,19 @@ export async function sendAdminNewOrderAlert(
             </div>
             <div class="info-row">
                 <span class="info-label">Reference</span>
-                <span class="info-value">${orderDetails.referenceCode}</span>
+                <span class="info-value">${h(orderDetails.referenceCode)}</span>
             </div>
             <div class="info-row">
                 <span class="info-label">Beneficiary Number</span>
-                <span class="info-value" style="font-size: 16px; color: #D4AF37;">${orderDetails.phoneNumber}</span>
+                <span class="info-value" style="font-size: 16px; color: #D4AF37;">${h(orderDetails.phoneNumber)}</span>
             </div>
             <div class="info-row">
                 <span class="info-label">Network</span>
-                <span class="info-value">${orderDetails.network}</span>
+                <span class="info-value">${h(orderDetails.network)}</span>
             </div>
             <div class="info-row">
                 <span class="info-label">Product</span>
-                <span class="info-value" style="font-size: 16px; color: #10b981;">${orderDetails.size}</span>
+                <span class="info-value" style="font-size: 16px; color: #10b981;">${h(orderDetails.size)}</span>
             </div>
         </div>
         
@@ -1010,11 +1012,11 @@ export async function sendAdminNewOrderAlert(
             </div>
             <div class="info-row">
                 <span class="info-label">Customer Name</span>
-                <span class="info-value">${orderDetails.customerName}</span>
+                <span class="info-value">${h(orderDetails.customerName)}</span>
             </div>
             <div class="info-row">
                 <span class="info-label">Customer Email</span>
-                <span class="info-value">${orderDetails.customerEmail}</span>
+                <span class="info-value">${h(orderDetails.customerEmail)}</span>
             </div>
             <div class="info-row">
                 <span class="info-label">Order Time</span>
@@ -1100,7 +1102,7 @@ export async function sendAdminNewOrderAlert(
             )
 
             await Promise.allSettled(subAdminPromises)
-            console.log(`Order notification sent to ${allSubAdmins.length} sub-admin(s): ${allSubAdmins.map(s => s.email).join(', ')}`)
+            console.log(`Order notification sent to ${allSubAdmins.length} sub-admin(s)`)
         }
     } catch (error) {
         console.error('Error sending to sub-admins:', error)
@@ -1121,6 +1123,14 @@ export async function sendAdminNewUserAlert(
         phoneNumber: string
     }
 ): Promise<EmailResult> {
+    // Names come from signup metadata (user-controlled): single line, capped, escaped below.
+    userDetails = {
+        ...userDetails,
+        firstName: clampName(userDetails.firstName, 'Customer'),
+        lastName: clampName(userDetails.lastName),
+        email: String(userDetails.email ?? '').slice(0, 254),
+        phoneNumber: String(userDetails.phoneNumber ?? '').slice(0, 32),
+    }
     const adminEmail = process.env.ADMIN_EMAIL || 'support@lasthope.com'
 
     const content = `
@@ -1134,15 +1144,15 @@ export async function sendAdminNewUserAlert(
             </div>
             <div class="info-row">
                 <span class="info-label">Full Name</span>
-                <span class="info-value">${userDetails.firstName} ${userDetails.lastName}</span>
+                <span class="info-value">${h(userDetails.firstName)} ${h(userDetails.lastName)}</span>
             </div>
             <div class="info-row">
                 <span class="info-label">Email</span>
-                <span class="info-value">${userDetails.email}</span>
+                <span class="info-value">${h(userDetails.email)}</span>
             </div>
             <div class="info-row">
                 <span class="info-label">Phone Number</span>
-                <span class="info-value">${userDetails.phoneNumber}</span>
+                <span class="info-value">${h(userDetails.phoneNumber)}</span>
             </div>
             <div class="info-row">
                 <span class="info-label">Joined At</span>
