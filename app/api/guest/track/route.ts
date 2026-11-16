@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createServerClient } from '@/lib/supabase'
 import { checkRateLimit, getTrustedClientIp } from '@/lib/rate-limit'
+import { ipBucketKey } from '@/lib/client-ip'
 import { parseTrackInput, PUBLIC_GUEST_ORDER_COLUMNS, toTrackedGuestOrder } from '@/lib/guest-order'
 
 export const dynamic = 'force-dynamic'
@@ -15,7 +16,9 @@ const notFound = () => NextResponse.json({ error: 'Order not found' }, { status:
  */
 export async function POST(request: NextRequest) {
     try {
-        const rl = await checkRateLimit(`guest-track:${getTrustedClientIp(request)}`, 10, 600)
+        const ipKey = ipBucketKey('guest-track', getTrustedClientIp(request))
+        if (!ipKey) console.error('[guest/track] no trusted client IP; per-IP limit skipped')
+        const rl = ipKey ? await checkRateLimit(ipKey, 10, 600) : { allowed: true, retryAfterSeconds: 0 }
         if (!rl.allowed) {
             return NextResponse.json(
                 { error: 'Too many lookups. Please try again later.' },

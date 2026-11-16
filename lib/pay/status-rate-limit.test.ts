@@ -25,3 +25,11 @@ describe('statusRateLimits', () => {
     expect(k.key.length).toBeLessThanOrEqual('pay-status:x:'.length + 64)
   })
 })
+
+describe('statusRateLimits with an unknown IP', () => {
+  it('keeps a per-reference bucket but drops the IP-wide one (no global "unknown" bucket)', () => {
+    const b = statusRateLimits({ ip: 'unknown', reference: 'GST-A' })
+    expect(b).toEqual([{ key: 'pay-status:noip:GST-A', max: STATUS_PER_KEY_MAX, windowSeconds: 60 }])
+    expect(b.some(x => x.key.startsWith('pay-status-ip:'))).toBe(false)
+  })
+})

@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createServerClient } from '@/lib/supabase'
 import { checkRateLimit, getTrustedClientIp } from '@/lib/rate-limit'
-import { normalizeOrderReference, PUBLIC_GUEST_ORDER_COLUMNS, toPublicGuestOrder } from '@/lib/guest-order'
+import { guestOrderRateLimits, normalizeOrderReference, PUBLIC_GUEST_ORDER_COLUMNS, toPublicGuestOrder } from '@/lib/guest-order'
+import { UNKNOWN_IP } from '@/lib/client-ip'
 
 export const dynamic = 'force-dynamic'
 
@@ -18,16 +19,22 @@ export async function GET(
     { params }: { params: Promise<{ reference: string }> }
 ) {
     try {
-        const rl = await checkRateLimit(`guest-order:${getTrustedClientIp(request)}`, 30, 60)
-        if (!rl.allowed) {
-            return NextResponse.json(
-                { error: 'Too many requests. Please try again shortly.' },
-                { status: 429, headers: { 'Retry-After': String(rl.retryAfterSeconds) } }
-            )
-        }
-
         const { reference: rawReference } = await params
         const reference = normalizeOrderReference(rawReference)
+
+        // Rate limits run before the lookup (malformed probes count against the IP).
+        const ip = getTrustedClientIp(request)
+        if (ip === UNKNOWN_IP) console.error('[guest/order] no trusted client IP; per-IP limit skipped')
+        for (const bucket of guestOrderRateLimits({ ip, reference })) {
+            const rl = await checkRateLimit(bucket.key, bucket.max, bucket.windowSeconds)
+            if (!rl.allowed) {
+                return NextResponse.json(
+                    { error: 'Too many requests. Please try again shortly.' },
+                    { status: 429, headers: { 'Retry-After': String(rl.retryAfterSeconds) } }
+                )
+            }
+        }
+
         if (!reference) return notFound()
 
         const supabase = createServerClient() as any

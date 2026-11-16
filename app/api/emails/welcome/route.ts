@@ -3,6 +3,7 @@ import { sendWelcomeEmail, sendAdminNewUserAlert } from '@/lib/email-service'
 import { sendWelcomeSMS } from '@/lib/sms-service'
 import { createServerClient } from '@/lib/supabase'
 import { checkRateLimit, getTrustedClientIp } from '@/lib/rate-limit'
+import { ipBucketKey } from '@/lib/client-ip'
 import { decideWelcome, isRecentSignup, normalizeSignupEmail } from '@/lib/welcome-gate'
 
 export const dynamic = 'force-dynamic'
@@ -21,8 +22,11 @@ const accepted = () => NextResponse.json({ ok: true }, { status: 202 })
  */
 export async function POST(request: NextRequest) {
     try {
-        const ip = getTrustedClientIp(request)
-        const ipLimit = await checkRateLimit(`welcome-ip:${ip}`, 5, 600, { failClosed: true })
+        // Unknown IP: skip the per-IP bucket (no shared global bucket); the
+        // recent-signup window and the once-per-user guard still apply.
+        const ipKey = ipBucketKey('welcome-ip', getTrustedClientIp(request))
+        if (!ipKey) console.error('[WelcomeEmail] no trusted client IP; per-IP limit skipped')
+        const ipLimit = ipKey ? await checkRateLimit(ipKey, 5, 600, { failClosed: true }) : { allowed: true, retryAfterSeconds: 0 }
         if (!ipLimit.allowed) {
             return NextResponse.json(
                 { error: 'Too many requests. Please try again later.' },

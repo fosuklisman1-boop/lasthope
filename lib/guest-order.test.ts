@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { normalizeOrderReference, parseTrackInput, toPublicGuestOrder, toTrackedGuestOrder } from './guest-order'
+import { guestOrderRateLimits, normalizeOrderReference, parseTrackInput, toPublicGuestOrder, toTrackedGuestOrder } from './guest-order'
 import { generateReferenceCode } from './utils'
 
 describe('normalizeOrderReference', () => {
@@ -91,5 +91,24 @@ describe('toTrackedGuestOrder', () => {
     expect(toTrackedGuestOrder(row)).toEqual({
       status: 'pending', network: 'MTN', size: '5GB', created_at: '2026-11-16T10:00:00Z', phone_number: '024••••567',
     })
+  })
+})
+
+describe('guestOrderRateLimits', () => {
+  it('per-IP (120/min) plus per-reference buckets for a known IP', () => {
+    expect(guestOrderRateLimits({ ip: '203.0.113.7', reference: 'GST-LASTHOPE-A-1' })).toEqual([
+      { key: 'guest-order:203.0.113.7', max: 120, windowSeconds: 60 },
+      { key: 'guest-order-ref:GST-LASTHOPE-A-1', max: 60, windowSeconds: 60 },
+    ])
+  })
+  it('unknown IP: only the per-reference bucket (never a shared global bucket)', () => {
+    expect(guestOrderRateLimits({ ip: 'unknown', reference: 'GST-LASTHOPE-A-1' })).toEqual([
+      { key: 'guest-order-ref:GST-LASTHOPE-A-1', max: 60, windowSeconds: 60 },
+    ])
+  })
+  it('malformed reference: only the IP bucket (so probes still count)', () => {
+    expect(guestOrderRateLimits({ ip: '203.0.113.7', reference: null })).toEqual([
+      { key: 'guest-order:203.0.113.7', max: 120, windowSeconds: 60 },
+    ])
   })
 })

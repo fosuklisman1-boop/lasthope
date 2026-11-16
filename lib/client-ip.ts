@@ -13,6 +13,8 @@
  * header falls through to the next source rather than becoming a bucket key.
  */
 
+export const UNKNOWN_IP = 'unknown'
+
 export interface HeaderGetter {
   get(name: string): string | null
 }
@@ -60,6 +62,18 @@ export function clientIpFromHeaders(headers: HeaderGetter): string {
     firstValid(headers.get('x-vercel-forwarded-for'), 'first') ??
     firstValid(headers.get('x-real-ip'), 'first') ??
     firstValid(headers.get('x-forwarded-for'), 'last') ??
-    'unknown'
+    UNKNOWN_IP
   )
+}
+
+/**
+ * Key for an IP-scoped rate-limit bucket, or null when the IP is unknown.
+ * Callers skip the IP bucket on null: keying everyone as 'unknown' would put
+ * all such requests in one global bucket, which one abuser could exhaust for
+ * everybody. (On Vercel the platform headers are always set, so this only
+ * happens on a misconfigured or local deployment.)
+ */
+export function ipBucketKey(prefix: string, ip: string): string | null {
+  if (!ip || ip === UNKNOWN_IP) return null
+  return `${prefix}:${ip}`
 }

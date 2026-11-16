@@ -10,6 +10,7 @@
  */
 import { normalizeGhanaPhone } from './phone'
 import { maskMomoPhone } from './pay/phone-mask'
+import { ipBucketKey } from './client-ip'
 
 // generateReferenceCode() (lib/utils.ts) => `LASTHOPE-<Date.now() base36>-<up to
 // 6 base36>`; guest/storefront orders prefix it with `GST-`. Keep in sync (the
@@ -88,4 +89,21 @@ export function toTrackedGuestOrder(row: any): TrackedGuestOrder {
     created_at: row.created_at ?? null,
     phone_number: maskedPhone(row),
   }
+}
+
+export interface GuestRateBucket { key: string; max: number; windowSeconds: number }
+
+/**
+ * Buckets for GET /api/guest/order/[reference]. The status pages poll every
+ * 10-15 s. Many guests can share one carrier-NAT IP, so the per-IP ceiling is
+ * generous (120/min). A per-reference bucket bounds polling of a single order
+ * no matter how many IPs are used. An unknown IP gets no IP bucket (never a
+ * shared global one). A malformed reference only counts against the IP.
+ */
+export function guestOrderRateLimits(i: { ip: string; reference: string | null }): GuestRateBucket[] {
+  const out: GuestRateBucket[] = []
+  const ipKey = ipBucketKey('guest-order', i.ip)
+  if (ipKey) out.push({ key: ipKey, max: 120, windowSeconds: 60 })
+  if (i.reference) out.push({ key: `guest-order-ref:${i.reference.slice(0, MAX_REFERENCE_LENGTH)}`, max: 60, windowSeconds: 60 })
+  return out
 }

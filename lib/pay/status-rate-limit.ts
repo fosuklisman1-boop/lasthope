@@ -12,6 +12,11 @@ export interface RateBucket { key: string; max: number; windowSeconds: number }
 export function statusRateLimits(i: { userId?: string; ip: string; reference: string }): RateBucket[] {
   if (i.userId) return [{ key: `pay-status:${i.userId}`, max: STATUS_PER_KEY_MAX, windowSeconds: WINDOW_SECONDS }]
   const ref = String(i.reference).slice(0, MAX_REF_IN_KEY)
+  // Unknown IP (no platform headers): keep the per-payment bucket, drop the
+  // IP-wide one so all such guests do not share a single global bucket.
+  if (!i.ip || i.ip === 'unknown') {
+    return [{ key: `pay-status:noip:${ref}`, max: STATUS_PER_KEY_MAX, windowSeconds: WINDOW_SECONDS }]
+  }
   return [
     // Per payment: guests behind the same IP each get their own bucket.
     { key: `pay-status:${i.ip}:${ref}`, max: STATUS_PER_KEY_MAX, windowSeconds: WINDOW_SECONDS },

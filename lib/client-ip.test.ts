@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { clientIpFromHeaders, normalizeIp } from './client-ip'
+import { clientIpFromHeaders, normalizeIp, ipBucketKey, UNKNOWN_IP } from './client-ip'
 
 function h(headers: Record<string, string>) {
   return { get: (k: string) => headers[k.toLowerCase()] ?? null }
@@ -61,5 +61,15 @@ describe('normalizeIp', () => {
     expect(normalizeIp('')).toBeNull()
     expect(normalizeIp('abc.def')).toBeNull()
     expect(normalizeIp('1'.repeat(100))).toBeNull()
+  })
+})
+
+describe('ipBucketKey', () => {
+  it('builds a per-IP key for a known IP', () => {
+    expect(ipBucketKey('guest-order', '203.0.113.7')).toBe('guest-order:203.0.113.7')
+  })
+  it('returns null for an unknown IP so callers never share one global bucket', () => {
+    expect(ipBucketKey('guest-order', UNKNOWN_IP)).toBeNull()
+    expect(ipBucketKey('guest-order', '')).toBeNull()
   })
 })
