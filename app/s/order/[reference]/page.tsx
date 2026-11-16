@@ -39,6 +39,7 @@ export default function OrderSummaryPage() {
     const [order, setOrder] = useState<Order | null>(null)
     const [isLoading, setIsLoading] = useState(true)
     const [isRefreshing, setIsRefreshing] = useState(false)
+    const [rateLimited, setRateLimited] = useState(false)
 
     useEffect(() => {
         fetchOrder()
@@ -58,11 +59,19 @@ export default function OrderSummaryPage() {
         else setIsRefreshing(true)
         
         try {
-            const res = await fetch(`/api/guest/order/${reference}`)
+            const res = await fetch(`/api/guest/order/${encodeURIComponent(reference)}`)
+            if (res.status === 429) {
+                // Not "not found": keep what we have and retry after the server's hint.
+                setRateLimited(true)
+                const wait = Math.min(Math.max(Number(res.headers.get('Retry-After')) || 10, 5), 60)
+                setTimeout(() => fetchOrder(true), wait * 1000)
+                return
+            }
+            setRateLimited(false)
             const data = await res.json()
             if (data.order) {
                 setOrder(data.order)
-            } else {
+            } else if (res.status === 404) {
                 toast.error('Order not found')
             }
         } catch (error) {
@@ -100,6 +109,15 @@ export default function OrderSummaryPage() {
             <div className="flex flex-col items-center justify-center min-h-screen p-4 bg-background">
                 <Loader2 className="w-10 h-10 animate-spin text-primary mb-4" />
                 <p className="text-muted-foreground animate-pulse">Loading order details...</p>
+            </div>
+        )
+    }
+
+    if (!order && rateLimited) {
+        return (
+            <div className="flex flex-col items-center justify-center min-h-screen p-4 bg-background">
+                <Loader2 className="w-10 h-10 animate-spin text-primary mb-4" />
+                <p className="text-muted-foreground">Too many requests, retrying…</p>
             </div>
         )
     }
@@ -182,6 +200,9 @@ export default function OrderSummaryPage() {
                                     <RefreshCcw className={`w-3 h-3 mr-2 ${isRefreshing ? 'animate-spin text-primary' : ''}`} />
                                     Live Status
                                 </h4>
+                                {rateLimited && (
+                                    <p className="text-xs text-amber-700 mb-2">Too many requests, retrying…</p>
+                                )}
                                 {order.status === 'completed' ? (
                                     <p className="text-sm text-emerald-700">
                                         Your bundle has been successfully delivered! Thank you for choosing {order.shop_name}.
