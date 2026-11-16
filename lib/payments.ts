@@ -4,6 +4,7 @@ import { sendWalletTopupSuccessSMS, sendRoleUpgradeSuccessSMS } from './sms-serv
 import { calculatePaystackFee } from './utils'
 import { roleConfig } from '@/lib/roles'
 import { placeOrder } from './orders'
+import { decideUpgradeRoleChange, needsRoleRanks } from './upgrade-role'
 
 // All GST- guest/shop orders are initialized with this fixed Paystack fee
 // percentage (see app/api/guest/purchase/initialize/route.ts).
@@ -13,6 +14,8 @@ export interface PaymentResult {
     success: boolean
     error?: string
     alreadyProcessed?: boolean
+    /** Upgrade completed but the role was left as-is (would have been a downgrade). */
+    roleChangeSkipped?: boolean
 }
 
 /**
@@ -378,6 +381,31 @@ export async function processCompletedUpgradePayment(reference: string, provider
     }
 
     const targetRole = (payment.metadata as any)?.target_role || 'agent'
+
+    // 3b. Never lower a role. A late completion of an older pending upgrade
+    // (e.g. the sweep finishing a stale 'agent' payment after the user bought
+    // 'dealer' or became an admin) keeps the row 'completed' but skips the
+    // role write. See lib/upgrade-role.ts.
+    let ranks: Record<string, number> | undefined
+    if (needsRoleRanks(user.role, targetRole)) {
+        ranks = {}
+        for (const slug of [user.role, targetRole]) {
+            const { data: roleRow } = await (supabase as any).from('roles').select('slug, rank').eq('slug', slug).maybeSingle()
+            if (roleRow && typeof roleRow.rank === 'number') ranks[slug] = roleRow.rank
+        }
+    }
+    const decision = decideUpgradeRoleChange({ currentRole: user.role, targetRole, ranks })
+    if (!decision.grant) {
+        console.warn(`[UpgradeProcess] Role write skipped for payment ${payment.id}: current=${user.role} target=${targetRole} reason=${decision.reason}`)
+        await (supabase.from('notifications') as any).insert({
+            user_id: payment.user_id,
+            title: 'Upgrade Payment Received',
+            message: `We received your payment for ${targetRole}, but your account already has the ${user.role} role, so it was left unchanged. Contact support if this looks wrong.`,
+            type: 'system',
+            action_url: '/dashboard',
+        })
+        return { success: true, roleChangeSkipped: true }
+    }
 
     // 4. Update user role permanently (and activate account if suspended)
     const { error: updateUserError } = await (supabase

@@ -61,6 +61,46 @@ describe('processCompletedUpgradePayment: flag-before-effect', () => {
     expect(db.roleUpdates()).toBe(1)
   })
 
+  it('late completion of an older, lower upgrade completes the row but never downgrades', async () => {
+    const db = setup()
+    db.heal()
+    db.tables.users[0].role = 'dealer'
+    expect(await processCompletedUpgradePayment('upgrade_1', { amount: 5100 })).toMatchObject({ success: true, roleChangeSkipped: true })
+    expect(db.tables.wallet_payments[0].status).toBe('completed')
+    expect(db.tables.users[0].role).toBe('dealer')
+    expect(db.roleUpdates()).toBe(0)
+    const note = db.inserts.find(i => i.table === 'notifications')
+    expect(note?.row.message).toMatch(/already/i)
+    // replay is still idempotent
+    expect(await processCompletedUpgradePayment('upgrade_1', { amount: 5100 })).toMatchObject({ success: true, alreadyProcessed: true })
+  })
+
+  it('never lowers an admin', async () => {
+    const db = setup()
+    db.heal()
+    db.tables.users[0].role = 'admin'
+    expect(await processCompletedUpgradePayment('upgrade_1', { amount: 5100 })).toMatchObject({ success: true, roleChangeSkipped: true })
+    expect(db.tables.users[0].role).toBe('admin')
+    expect(db.tables.wallet_payments[0].status).toBe('completed')
+  })
+
+  it('a custom current role with no rank info is left untouched', async () => {
+    const db = setup()
+    db.heal()
+    db.tables.users[0].role = 'vip-partner'
+    expect(await processCompletedUpgradePayment('upgrade_1', { amount: 5100 })).toMatchObject({ success: true, roleChangeSkipped: true })
+    expect(db.tables.users[0].role).toBe('vip-partner')
+  })
+
+  it('a custom current role ranked below the target is upgraded (roles.rank)', async () => {
+    const db = setup()
+    db.heal()
+    db.tables.users[0].role = 'starter'
+    db.tables.roles = [{ slug: 'starter', rank: 50 }, { slug: 'agent', rank: 6 }]
+    expect(await processCompletedUpgradePayment('upgrade_1', { amount: 5100 })).toEqual({ success: true })
+    expect(db.tables.users[0].role).toBe('agent')
+  })
+
   it('happy path grants the role once and completes the row', async () => {
     const db = setup()
     db.heal()
