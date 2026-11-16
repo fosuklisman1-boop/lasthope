@@ -8,7 +8,7 @@
 // @ts-ignore - Brevo SDK doesn't have complete type definitions
 import * as SibApiV3Sdk from '@getbrevo/brevo'
 import { createClient } from '@supabase/supabase-js'
-import { escapeHtml as h, sanitizeSubject, clampName } from './email-safety'
+import { escapeHtml as h, sanitizeSubject, clampName, recipientName } from './email-safety'
 
 // Initialize API instance with API key
 const apiInstance = new SibApiV3Sdk.TransactionalEmailsApi()
@@ -49,7 +49,7 @@ export async function sendEmail(options: SendEmailOptions): Promise<EmailResult>
         const sendSmtpEmail = new SibApiV3Sdk.SendSmtpEmail()
 
         sendSmtpEmail.sender = DEFAULT_SENDER
-        sendSmtpEmail.to = [{ email: options.to, name: options.toName || options.to }]
+        sendSmtpEmail.to = [{ email: options.to, name: recipientName(options.toName, options.to) }]
         sendSmtpEmail.subject = sanitizeSubject(options.subject)
         sendSmtpEmail.htmlContent = options.htmlContent
 

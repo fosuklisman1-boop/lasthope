@@ -39,3 +39,8 @@ export function clampName(name: unknown, fallback = ''): string {
   const v = name.replace(/[\r\n\t]+/g, ' ').replace(CONTROL_CHARS, '').replace(/\s+/g, ' ').trim().slice(0, MAX_NAME_LENGTH).trim()
   return v || fallback
 }
+
+/** Recipient display name for the email envelope: clamped, single line, falls back to the address. */
+export function recipientName(toName: unknown, to: string): string {
+  return clampName(toName) || to
+}

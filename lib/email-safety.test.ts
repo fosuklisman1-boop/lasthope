@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { escapeHtml, sanitizeSubject, clampName, MAX_NAME_LENGTH } from './email-safety'
+import { escapeHtml, sanitizeSubject, clampName, recipientName, MAX_NAME_LENGTH } from './email-safety'
 
 describe('escapeHtml', () => {
   it('escapes <, >, &, double and single quotes', () => {
@@ -44,5 +44,16 @@ describe('clampName', () => {
     expect(clampName('', 'Customer')).toBe('Customer')
     expect(clampName(undefined, 'Customer')).toBe('Customer')
     expect(clampName('   ')).toBe('')
+  })
+})
+
+describe('recipientName', () => {
+  it('clamps and strips CR/LF from the display name', () => {
+    expect(recipientName('Ama\r\nBcc: x@y.z', 'a@b.c')).toBe('Ama Bcc: x@y.z')
+    expect(recipientName('n'.repeat(300), 'a@b.c')).toHaveLength(60)
+  })
+  it('falls back to the address when the name is empty or missing', () => {
+    expect(recipientName(undefined, 'a@b.c')).toBe('a@b.c')
+    expect(recipientName('  \n ', 'a@b.c')).toBe('a@b.c')
   })
 })
