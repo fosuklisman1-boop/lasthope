@@ -16,9 +16,20 @@
 --       WITH CHECK ((auth.uid() = user_id))
 --     let a signed-in user write arbitrary ledger rows for themselves.
 --
--- No client code inserts into either table. Every write goes through
--- service-role server code, which bypasses RLS. A read-only audit before
--- the drop found 0 guest orders and no forged rows.
+-- Client inserts: none into `orders`; order writes go through service-role
+-- server code, which bypasses RLS. There is ONE browser insert into
+-- `wallet_transactions`: the legacy app/dashboard/afa-orders/page.tsx
+-- (~line 144). It writes a 'debit' ledger row with the browser client and
+-- does not check the result. That page was already non-functional:
+--   * its wallet debit updates `wallets` with the browser client, but
+--     `wallets` has only a SELECT policy, so the update changes 0 rows
+--     (no money moves);
+--   * the `afa_orders` table it then inserts into does not exist in the
+--     migrations / live schema.
+-- Dropping wallet_transactions_insert_own therefore breaks nothing that
+-- worked. It only stops that page (or anyone holding a session) from
+-- writing a fake ledger row.
+-- A read-only audit before the drop found 0 guest orders and no forged rows.
 -- ============================================================================
 
 DROP POLICY IF EXISTS orders_insert_own ON public.orders;
