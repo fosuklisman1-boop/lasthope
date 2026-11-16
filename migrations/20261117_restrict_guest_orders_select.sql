@@ -23,12 +23,10 @@
 --   * "Shop owners can view their shop orders" (authenticated shop owner)
 -- Server code uses the service-role client and is unaffected by RLS.
 --
--- SIDE EFFECT to be aware of: app/admin/orders subscribes to realtime
--- postgres_changes on `orders` with the browser client. Realtime honours RLS,
--- so after this migration the admin page will no longer auto-refresh on
--- GUEST order changes (it never did for other users' orders either). Manual
--- refresh / the API-based list are unaffected. If live refresh is wanted, add
--- a dedicated admin SELECT policy (see OPTIONAL block at the bottom).
+-- Realtime: app/admin/orders subscribes to postgres_changes on `orders`, but
+-- `orders` is NOT in the supabase_realtime publication (checked 2026-11-17),
+-- so that subscription delivers no events today. This migration changes
+-- nothing for the admin page, and no admin read policy is needed.
 --
 -- Idempotent: safe to run more than once.
 -- ============================================================================
@@ -39,9 +37,11 @@ BEGIN;
 DROP POLICY IF EXISTS orders_select_guest ON public.orders;
 
 -- 2. Defensive sweep: any other SELECT policy on public.orders that is open to
---    anon/public and keys on "user_id IS NULL" (e.g. an older name carried over
---    from the MDataGH fork). Only SELECT policies are touched; INSERT/UPDATE/ALL
---    policies are reported, not dropped.
+--    public/anon/authenticated and keys on "user_id IS NULL" (e.g. an older
+--    name carried over from the MDataGH fork). Any signed-in user could read
+--    guest rows through an `authenticated` one, so those are dropped too.
+--    Only SELECT policies are touched. INSERT/UPDATE/ALL policies are
+--    reported, not dropped.
 DO $$
 DECLARE
     p record;
@@ -51,7 +51,7 @@ BEGIN
         FROM pg_policies
         WHERE schemaname = 'public'
           AND tablename = 'orders'
-          AND (roles && ARRAY['public', 'anon']::name[])
+          AND (roles && ARRAY['public', 'anon', 'authenticated']::name[])
           AND regexp_replace(coalesce(qual, ''), '\s+', ' ', 'g') ILIKE '%user_id IS NULL%'
     LOOP
         IF p.cmd = 'SELECT' THEN
@@ -80,13 +80,3 @@ COMMIT;
 -- CREATE POLICY orders_select_guest ON public.orders
 --     AS PERMISSIVE FOR SELECT TO public USING ((user_id IS NULL));
 -- COMMIT;
-
--- ----------------------------------------------------------------------------
--- OPTIONAL (not part of the fix; owner decision): let admins/sub-admins keep
--- realtime auto-refresh on app/admin/orders for all orders.
--- ----------------------------------------------------------------------------
--- DROP POLICY IF EXISTS orders_select_admin ON public.orders;
--- CREATE POLICY orders_select_admin ON public.orders
---     AS PERMISSIVE FOR SELECT TO authenticated
---     USING (EXISTS (SELECT 1 FROM public.users u
---                    WHERE u.id = auth.uid() AND u.role IN ('admin', 'sub-admin')));
