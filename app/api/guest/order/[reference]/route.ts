@@ -1,46 +1,52 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createServerClient } from '@/lib/supabase'
+import { checkRateLimit, getTrustedClientIp } from '@/lib/rate-limit'
+import { normalizeOrderReference, PUBLIC_GUEST_ORDER_COLUMNS, toPublicGuestOrder } from '@/lib/guest-order'
 
+export const dynamic = 'force-dynamic'
+
+const notFound = () => NextResponse.json({ error: 'Order not found' }, { status: 404 })
+
+/**
+ * Public guest-order status (used by /s/order/[reference] and
+ * /guest/order-status/[reference]). Unauthenticated, so: rate-limited by
+ * trusted IP, strict reference format, guest rows only (user_id IS NULL),
+ * minimal fields, masked phone. Unknown and malformed references get the same 404.
+ */
 export async function GET(
     request: NextRequest,
     { params }: { params: Promise<{ reference: string }> }
 ) {
     try {
-        const { reference } = await params
-        const supabase = createServerClient()
-
-        const { data: order, error } = await supabase
-            .from('orders')
-            .select(`
-                *,
-                shops (
-                    name,
-                    logo_url
-                )
-            `)
-            .or(`reference.eq.${reference},reference_code.eq.${reference}`)
-            .single()
-
-        if (error || !order) {
-            return NextResponse.json({ error: 'Order not found' }, { status: 404 })
+        const rl = await checkRateLimit(`guest-order:${getTrustedClientIp(request)}`, 30, 60)
+        if (!rl.allowed) {
+            return NextResponse.json(
+                { error: 'Too many requests. Please try again shortly.' },
+                { status: 429, headers: { 'Retry-After': String(rl.retryAfterSeconds) } }
+            )
         }
 
-        // Return only necessary public info for safety
-        const publicOrder = {
-            id: order.id,
-            reference: order.reference || order.reference_code,
-            network: order.network,
-            size: order.size,
-            amount: order.price || order.amount,
-            status: order.status,
-            payment_status: order.payment_status,
-            phone_number: order.customer_phone || order.phone_number,
-            created_at: order.created_at,
-            shop_name: order.shops?.name || 'LASTHOPE Store'
-        }
+        const { reference: rawReference } = await params
+        const reference = normalizeOrderReference(rawReference)
+        if (!reference) return notFound()
 
-        return NextResponse.json({ order: publicOrder })
+        const supabase = createServerClient() as any
+        // Two parameterized lookups instead of interpolating input into .or().
+        let { data: order } = await supabase
+            .from('orders').select(PUBLIC_GUEST_ORDER_COLUMNS)
+            .eq('reference', reference).is('user_id', null)
+            .limit(1).maybeSingle()
+        if (!order) {
+            ;({ data: order } = await supabase
+                .from('orders').select(PUBLIC_GUEST_ORDER_COLUMNS)
+                .eq('reference_code', reference).is('user_id', null)
+                .limit(1).maybeSingle())
+        }
+        if (!order) return notFound()
+
+        return NextResponse.json({ order: toPublicGuestOrder(order) })
     } catch (error: any) {
-        return NextResponse.json({ error: error.message }, { status: 500 })
+        console.error('[guest/order] error:', error?.message)
+        return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
     }
 }

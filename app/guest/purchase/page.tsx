@@ -105,26 +105,19 @@ function GuestPurchaseContent() {
         if (!ref) return
         setIsTracking(true)
         try {
-            const phoneValidation = validateGhanaianPhone(ref)
-            let query = supabase.from('orders').select('*')
-
-            if (phoneValidation.isValid) {
-                // Tracking by phone number - get most recent guest order
-                query = query
-                    .eq('phone_number', phoneValidation.normalizedNumber)
-                    .is('user_id', null)
-                    .order('created_at', { ascending: false })
-                    .limit(1)
-            } else {
-                // Tracking by reference code
-                query = query.eq('reference_code', ref)
+            // Server route: rate-limited, returns only status/network/size/date and a masked phone.
+            const res = await fetch('/api/guest/track', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ query: ref }),
+            })
+            if (res.status === 429) {
+                setTrackedOrder(null)
+                toast.error('Too many lookups. Please try again later.')
+                return
             }
-
-            const { data, error } = await (phoneValidation.isValid ? query : query.single())
-
-            if (error) throw error
-
-            const order = Array.isArray(data) ? data[0] : data
+            const data = res.ok ? await res.json() : null
+            const order = data?.order ?? null
             if (!order) {
                 setTrackedOrder(null)
                 if (ref.length > 5) toast.error('Order not found')

@@ -1,7 +1,6 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import { supabase } from '@/lib/supabase'
 import { formatDate, formatCurrency } from '@/lib/utils'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
@@ -24,14 +23,12 @@ export default function GuestOrderStatusPage() {
 
     const fetchOrder = async () => {
         try {
-            const { data, error } = await supabase
-                .from('orders')
-                .select('*')
-                .eq('reference_code', reference)
-                .single()
-
-            if (error) throw error
-            setOrder(data)
+            // Server route: rate-limited, minimal fields, masked phone (no anon table read).
+            const res = await fetch(`/api/guest/order/${encodeURIComponent(reference)}`)
+            if (res.status === 404) { setOrder(null); return }
+            if (!res.ok) return // 429/5xx: keep the last known state; the next poll retries
+            const data = await res.json()
+            setOrder(data?.order ?? null)
         } catch (error) {
             console.error('Fetch order error:', error)
         } finally {
@@ -108,7 +105,7 @@ export default function GuestOrderStatusPage() {
                         <div className="flex justify-between items-center pt-2">
                             <span className="text-slate-500 text-xs uppercase font-bold tracking-wider">Amount</span>
                             <div className="text-right">
-                                <span className="block text-xl font-black text-primary">{formatCurrency(order.price)}</span>
+                                <span className="block text-xl font-black text-primary">{formatCurrency(order.amount)}</span>
                                 <Badge variant={order.payment_status === 'paid' ? 'default' : 'destructive'} className="mt-1">
                                     {order.payment_status === 'paid' ? 'Paid' : 'Unpaid'}
                                 </Badge>
