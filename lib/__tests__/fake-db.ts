@@ -11,6 +11,8 @@ export function fakeDb(
   rpcImpl?: (name: string, args: any) => any,
   // Return an error object to make an update on `table` fail (nothing is mutated).
   updateError?: (table: string, patch: Row) => any,
+  // Return an error object to make a read on `table` fail.
+  selectError?: (table: string) => any,
 ) {
   const rpcCalls: { name: string; args: any }[] = []
   const inserts: { table: string; row: Row }[] = []
@@ -21,7 +23,9 @@ export function fakeDb(
       const filters: [string, any][] = []
       let patch: Row | null = null
       const match = () => rows.filter(r => filters.every(([c, v]) => r[c] === v))
-      const failed = () => (patch && updateError ? updateError(table, patch) ?? null : null)
+      const failed = () => (patch
+        ? (updateError ? updateError(table, patch) ?? null : null)
+        : (selectError ? selectError(table) ?? null : null))
       const one = () => {
         if (patch) {
           const hit = match()

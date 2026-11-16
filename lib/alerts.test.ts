@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import {
-    evaluateAlerts, planAlertChanges, parseThresholds, DEFAULT_THRESHOLDS, THRESHOLD_KEYS,
+    evaluateAlerts, planAlertChanges, upgradeSkipAlert, parseThresholds, DEFAULT_THRESHOLDS, THRESHOLD_KEYS,
     type AlertSnapshot,
 } from './alerts'
 
@@ -90,5 +90,26 @@ describe('planAlertChanges', () => {
         expect(planAlertChanges([cand('a')], open(5), NOW).renotify).toEqual([])
         expect(planAlertChanges([cand('a')], open(6), NOW).renotify).toEqual(['1'])
         expect(planAlertChanges([cand('a')], open(null), NOW).renotify).toEqual(['1'])
+    })
+})
+
+describe('planAlertChanges: event alerts', () => {
+    it('never auto-resolves one-off event alerts (dedupe key prefixed "event:")', () => {
+        const plan = planAlertChanges([], [
+            { id: '1', dedupeKey: 'event:upgrade-skip:pay1', notifiedAt: null },
+            { id: '2', dedupeKey: 'failed_orders', notifiedAt: null },
+        ], new Date('2026-10-20T12:00:00Z'))
+        expect(plan.resolve).toEqual(['2'])
+        expect(plan.touch).toEqual([])
+    })
+})
+
+describe('upgradeSkipAlert', () => {
+    it('builds a high-severity event alert keyed by payment id, without PII', () => {
+        const a = upgradeSkipAlert({ paymentId: 'pay1', reference: 'upgrade_LASTHOPE-X-Y', userId: 'u1', currentRole: 'dealer', targetRole: 'agent', reason: 'current_outranks_target' })
+        expect(a).toMatchObject({ kind: 'upgrade_role_skipped', severity: 'high', dedupe_key: 'event:upgrade-skip:pay1' })
+        expect(a.body).toContain('upgrade_LASTHOPE-X-Y')
+        expect(a.body).toContain('current_outranks_target')
+        expect(a.body).not.toMatch(/@|\+233/)
     })
 })

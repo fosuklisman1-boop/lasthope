@@ -44,7 +44,7 @@ export async function getPaymentState(
   reference: string,
   caller: Caller,
   deps: { verify?: typeof verifyTransaction } = {},
-): Promise<{ state: PayState; message?: string }> {
+): Promise<{ state: PayState; message?: string; roleUnchanged?: boolean }> {
   const { metadata } = await loadOwned(sb, reference, caller)
   const verify = deps.verify ?? verifyTransaction
 
@@ -68,7 +68,7 @@ export async function getPaymentState(
   }
   const providerData = { ...(v.data ?? {}), amount: v.amountKobo }
 
-  let result: { success: boolean; error?: string; orderFailed?: boolean; pending?: boolean }
+  let result: { success: boolean; error?: string; orderFailed?: boolean; pending?: boolean; roleChangeSkipped?: boolean; message?: string }
   switch (purposeFromReference(reference, metadata)) {
     case 'storefront': result = await processCompletedShopOrder(reference, providerData); break
     case 'direct_buy': result = await processCompletedDirectBuy(reference, providerData, sb); break
@@ -85,6 +85,18 @@ export async function getPaymentState(
   if (result.pending) return { state: 'pending', message: 'Payment received, finishing up.' }
   if (result.orderFailed) {
     return { state: 'paid_order_failed', message: 'Payment received and added to your wallet, but the order could not be placed.' }
+  }
+  // Paid upgrade whose role write was skipped (late completion of an older or
+  // lower tier). Still 'success' for the payment, but flagged so a client can
+  // show the explanation instead of a congratulations screen. Replays read the
+  // marker that completion stored on the payment row.
+  const skip = (metadata as any)?.role_change
+  if (result.roleChangeSkipped || skip?.skipped) {
+    return {
+      state: 'success',
+      roleUnchanged: true,
+      message: result.message || 'Payment received, but your role was left unchanged. Check your notifications or contact support.',
+    }
   }
   return { state: 'success' }
 }

@@ -59,3 +59,43 @@ export function decideUpgradeRoleChange(input: {
   if (typeof curRank !== 'number' || typeof tgtRank !== 'number') return { grant: false, reason: 'unknown_order' }
   return tgtRank < curRank ? { grant: true, reason: 'upgrade' } : { grant: false, reason: 'current_outranks_target' }
 }
+
+/** slug -> rank from `roles` rows (shared by sale-time and completion checks). */
+export function rankMap(rows: { slug?: string | null; rank?: number | null }[] | null | undefined): Record<string, number> {
+  const out: Record<string, number> = {}
+  for (const r of rows ?? []) {
+    if (r?.slug && typeof r.rank === 'number' && Number.isFinite(r.rank)) out[r.slug] = r.rank
+  }
+  return out
+}
+
+/**
+ * Sale-time check: only sell an upgrade the completion step would actually
+ * grant, and never the role the buyer already holds (nothing to grant).
+ * Used by prepareUpgrade (server) and the Upgrade page tier list (client).
+ */
+export function canPurchaseUpgrade(
+  currentRole: string | null | undefined,
+  targetRole: string,
+  ranks?: Record<string, number | null | undefined>,
+): boolean {
+  const d = decideUpgradeRoleChange({ currentRole, targetRole, ranks })
+  return d.grant && d.reason === 'upgrade'
+}
+
+type SkipReason = Extract<UpgradeRoleDecision, { grant: false }>['reason']
+
+/** User-facing notice for a completed upgrade payment whose role write was skipped. */
+export function upgradeSkipMessage(reason: SkipReason, targetLabel: string, currentLabel: string): string {
+  const support = 'Contact support about this payment if this looks wrong.'
+  switch (reason) {
+    case 'current_outranks_target':
+      return `We received your payment for ${targetLabel}, but your account already has ${currentLabel}, which is the same or higher, so your role was left unchanged. ${support}`
+    case 'current_is_admin':
+      return `We received your payment for ${targetLabel}, but administrator accounts are not changed by upgrades, so your role was left unchanged. ${support}`
+    case 'unknown_order':
+      return `We received your payment for ${targetLabel}, but we could not confirm that it is higher than your current role (${currentLabel}), so your role was left unchanged for now. ${support}`
+    case 'invalid_target':
+      return `We received your payment, but ${targetLabel} cannot be granted through an upgrade, so your role was left unchanged. ${support}`
+  }
+}

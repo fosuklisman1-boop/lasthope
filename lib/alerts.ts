@@ -141,6 +141,29 @@ export function planAlertChanges(candidates: AlertCandidate[], open: OpenAlert[]
         const last = existing.notifiedAt ? new Date(existing.notifiedAt).getTime() : 0
         if (now.getTime() - last >= renotifyHours * 3600000) plan.renotify.push(existing.id)
     }
-    for (const o of open) if (!currentKeys.has(o.dedupeKey)) plan.resolve.push(o.id)
+    // One-off event alerts (written directly, e.g. a skipped upgrade grant) are not
+    // produced by evaluateAlerts, so they must not be auto-resolved on the next run.
+    for (const o of open) if (!currentKeys.has(o.dedupeKey) && !o.dedupeKey.startsWith(EVENT_ALERT_PREFIX)) plan.resolve.push(o.id)
     return plan
+}
+
+export const EVENT_ALERT_PREFIX = 'event:'
+
+/** admin_alerts row for a paid upgrade whose role write was skipped (no PII: ids and roles only). */
+export function upgradeSkipAlert(i: {
+    paymentId: string
+    reference: string
+    userId: string
+    currentRole: string | null
+    targetRole: string
+    reason: string
+}): { kind: string; severity: 'high'; title: string; body: string; dedupe_key: string } {
+    return {
+        kind: 'upgrade_role_skipped',
+        severity: 'high',
+        title: 'Paid upgrade did not change the role',
+        body: `Payment ${i.reference} (user ${i.userId}) for role "${i.targetRole}" completed, but the role write was skipped `
+            + `(current role "${i.currentRole ?? 'none'}", reason ${i.reason}). Review and refund or grant manually.`,
+        dedupe_key: `${EVENT_ALERT_PREFIX}upgrade-skip:${i.paymentId}`,
+    }
 }

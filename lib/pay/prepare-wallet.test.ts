@@ -86,6 +86,29 @@ describe('prepareUpgrade', () => {
       roles: { bySlug: { user: { slug: 'user' }, agent: { slug: 'agent', is_reseller: true, upgradable: false, upgrade_price: 50 } } } })
     await expect(prepareUpgrade(sb, { userId: 'u1', email: 'a@b.c', tier: 'agent' })).rejects.toMatchObject({ httpStatus: 400 })
   })
+  it('refuses a tier the buyer already holds or outranks (completion would not grant it)', async () => {
+    const roles = { bySlug: {
+      agent: { slug: 'agent', is_reseller: true, upgradable: true, upgrade_price: 80, rank: 6 },
+      dealer: { slug: 'dealer', is_reseller: true, upgradable: true, upgrade_price: 300, rank: 3 },
+      starter: { slug: 'starter', is_reseller: true, upgradable: true, upgrade_price: 20, rank: 100 },
+    } }
+    for (const [role, tier] of [['agent', 'agent'], ['dealer', 'agent'], ['agent', 'starter']]) {
+      const { sb, inserts } = fake({ users: { one: { role } }, wallets: { one: { id: 'w1' } }, roles })
+      await expect(prepareUpgrade(sb, { userId: 'u1', email: 'a@b.c', tier })).rejects.toMatchObject({
+        httpStatus: 400, message: 'You already hold this role or a higher one.',
+      })
+      expect(inserts).toHaveLength(0)
+    }
+  })
+  it('sells a custom role ranked above the buyer', async () => {
+    const { sb, inserts } = fake({ users: { one: { role: 'agent' } }, wallets: { one: { id: 'w1' } },
+      roles: { bySlug: {
+        agent: { slug: 'agent', is_reseller: true, rank: 6 },
+        gold: { slug: 'gold', is_reseller: true, upgradable: true, upgrade_price: 150, rank: 4 },
+      } } })
+    await expect(prepareUpgrade(sb, { userId: 'u1', email: 'a@b.c', tier: 'gold' })).resolves.toMatchObject({ totalAmount: 150 })
+    expect(inserts).toHaveLength(1)
+  })
   it('prepares a valid upgrade at the role price with no fee', async () => {
     const { sb, inserts } = fake({ users: { one: { role: 'user' } }, wallets: { one: { id: 'w1' } },
       roles: { bySlug: { user: { slug: 'user' }, agent: { slug: 'agent', is_reseller: true, upgradable: true, upgrade_price: 80 } } } })

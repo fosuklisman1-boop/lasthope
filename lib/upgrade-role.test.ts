@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { decideUpgradeRoleChange, needsRoleRanks } from './upgrade-role'
+import { decideUpgradeRoleChange, needsRoleRanks, rankMap, canPurchaseUpgrade, upgradeSkipMessage } from './upgrade-role'
 
 const grant = (currentRole: string | null, targetRole: string, ranks?: Record<string, number>) =>
   decideUpgradeRoleChange({ currentRole, targetRole, ranks }).grant
@@ -72,5 +72,43 @@ describe('needsRoleRanks', () => {
   it('is true when a custom role is involved and order is unknown', () => {
     expect(needsRoleRanks('agent', 'gold')).toBe(true)
     expect(needsRoleRanks('gold', 'agent')).toBe(true)
+  })
+})
+
+describe('rankMap', () => {
+  it('builds slug -> rank from roles rows, skipping rows without a numeric rank', () => {
+    expect(rankMap([{ slug: 'agent', rank: 6 }, { slug: 'gold', rank: 4 }, { slug: 'x', rank: null }, { slug: '', rank: 1 }]))
+      .toEqual({ agent: 6, gold: 4 })
+    expect(rankMap(null)).toEqual({})
+  })
+})
+
+describe('canPurchaseUpgrade (sale-time check, mirrors completion)', () => {
+  const ranks = { agent: 6, 'super-agent': 5, dealer: 3, gold: 4, starter: 100 }
+  it('allows genuine upgrades', () => {
+    expect(canPurchaseUpgrade('user', 'agent', ranks)).toBe(true)
+    expect(canPurchaseUpgrade('agent', 'dealer', ranks)).toBe(true)
+    expect(canPurchaseUpgrade('agent', 'gold', ranks)).toBe(true)
+    expect(canPurchaseUpgrade('user', 'starter', ranks)).toBe(true)
+  })
+  it('refuses the same role (nothing to grant) and anything completion would skip', () => {
+    expect(canPurchaseUpgrade('agent', 'agent', ranks)).toBe(false)
+    expect(canPurchaseUpgrade('dealer', 'agent', ranks)).toBe(false)
+    expect(canPurchaseUpgrade('agent', 'starter', ranks)).toBe(false) // default rank 100 = junior
+    expect(canPurchaseUpgrade('dealer', 'gold', ranks)).toBe(false)
+    expect(canPurchaseUpgrade('admin', 'dealer', ranks)).toBe(false)
+    expect(canPurchaseUpgrade('agent', 'gold', {})).toBe(false)
+  })
+})
+
+describe('upgradeSkipMessage', () => {
+  it('has reason-specific wording', () => {
+    expect(upgradeSkipMessage('current_outranks_target', 'Agent', 'Dealer')).toMatch(/already.*Dealer/i)
+    expect(upgradeSkipMessage('current_is_admin', 'Agent', 'Admin')).toMatch(/administrator/i)
+    expect(upgradeSkipMessage('unknown_order', 'Gold', 'Starter')).toMatch(/could not confirm/i)
+    expect(upgradeSkipMessage('invalid_target', 'Admin', 'User')).toMatch(/cannot be granted/i)
+    for (const r of ['current_outranks_target', 'current_is_admin', 'unknown_order', 'invalid_target'] as const) {
+      expect(upgradeSkipMessage(r, 'A', 'B')).toMatch(/support/i)
+    }
   })
 })

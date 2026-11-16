@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { useAuth } from '@/contexts/auth-context'
 import { getRoleConfig, isResellerRole } from '@/lib/roles'
+import { canPurchaseUpgrade, rankMap } from '@/lib/upgrade-role'
 import { Button } from '@/components/ui/button'
 import { Crown, Zap, CheckCircle } from 'lucide-react'
 import { toast } from 'sonner'
@@ -103,13 +104,16 @@ export default function UpgradePage() {
 
     // Roles an admin has switched on for purchase, cheapest first
     const [tiers, setTiers] = useState<string[]>([])
+    const [ranks, setRanks] = useState<Record<string, number>>({})
     useEffect(() => {
         let cancelled = false
         fetch('/api/roles', { cache: 'no-store' })
             .then(res => (res.ok ? res.json() : Promise.reject(new Error('roles unavailable'))))
             .then(json => {
                 if (cancelled) return
-                const buyable = (json.roles as { slug: string; upgradable: boolean; upgrade_price: number | null }[])
+                const rows = json.roles as { slug: string; rank: number; upgradable: boolean; upgrade_price: number | null }[]
+                setRanks(rankMap(rows))
+                const buyable = rows
                     .filter(r => r.upgradable && r.upgrade_price && r.upgrade_price > 0 && !['admin', 'sub-admin', 'user'].includes(r.slug))
                     .sort((a, b) => (a.upgrade_price as number) - (b.upgrade_price as number))
                 const map: Record<string, number> = {}
@@ -300,6 +304,8 @@ export default function UpgradePage() {
                             const Icon = config.icon
                             const price = prices[tier]
                             const hasPrice = price && price > 0
+                            // Same rule as the server (prepareUpgrade): a tier you already hold or outrank is not for sale.
+                            const notForYou = !!dbUser?.role && upgradedTier !== tier && !canPurchaseUpgrade(dbUser.role, tier, ranks)
 
                             return (
                                 <div
@@ -360,13 +366,13 @@ export default function UpgradePage() {
 
                                     <Button
                                         onClick={() => startUpgrade(tier)}
-                                        disabled={isProcessing !== null || !hasPrice || payOpen || showCongrats || upgradedTier === tier}
+                                        disabled={isProcessing !== null || !hasPrice || payOpen || showCongrats || upgradedTier === tier || notForYou}
                                         className={`clay w-full h-11 sm:h-12 rounded-xl text-sm sm:text-base font-black transition-all active:translate-y-px text-white ${style.buttonClass}`}
                                     >
                                         {isProcessing === tier ? (
                                             <div className="animate-spin rounded-full h-5 w-5 border-b-2 border-white"></div>
                                         ) : (
-                                            upgradedTier === tier ? 'Upgraded' : hasPrice ? `Pay GH₵${price.toFixed(2)} with MoMo` : 'Upgrade Now'
+                                            upgradedTier === tier ? 'Upgraded' : notForYou ? 'Included in your role' : hasPrice ? `Pay GH₵${price.toFixed(2)} with MoMo` : 'Upgrade Now'
                                         )}
                                     </Button>
                                 </div>

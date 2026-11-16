@@ -4,6 +4,7 @@ import { loadPricingContext } from '@/lib/pricing-context'
 import { normalizeGhanaPhone } from '@/lib/orders'
 import { PayError } from './errors'
 import { FEE_SETTING_KEYS, pickFeePercent } from './fee'
+import { canPurchaseUpgrade, rankMap } from '@/lib/upgrade-role'
 
 export interface PreparedPayment {
   reference: string
@@ -51,12 +52,16 @@ export async function prepareTopup(sb: any, i: { userId: string; email: string; 
 export async function prepareUpgrade(sb: any, i: { userId: string; email: string; tier: string }): Promise<PreparedPayment> {
   if (typeof i.tier !== 'string' || !i.tier) throw new PayError('Invalid tier', 400)
   const { data: dbUser } = await sb.from('users').select('role').eq('id', i.userId).single()
-  const { data: currentRole } = await sb.from('roles').select('slug, is_reseller').eq('slug', dbUser?.role ?? '').maybeSingle()
+  const { data: currentRole } = await sb.from('roles').select('slug, is_reseller, rank').eq('slug', dbUser?.role ?? '').maybeSingle()
   if (!currentRole || !(currentRole.slug === 'user' || currentRole.is_reseller)) {
     throw new PayError('Upgrades are only available to customers and existing reseller tiers.', 400)
   }
-  const { data: target } = await sb.from('roles').select('slug, label, upgrade_price, upgradable').eq('slug', i.tier).maybeSingle()
+  const { data: target } = await sb.from('roles').select('slug, label, upgrade_price, upgradable, rank').eq('slug', i.tier).maybeSingle()
   if (!target || !target.upgradable || ['admin', 'sub-admin', 'user'].includes(target.slug)) throw new PayError('Invalid tier', 400)
+  // Only sell what completion will actually grant (same rules as processCompletedUpgradePayment).
+  if (!canPurchaseUpgrade(currentRole.slug, target.slug, rankMap([currentRole, target]))) {
+    throw new PayError('You already hold this role or a higher one.', 400)
+  }
   const price = Number(target.upgrade_price)
   if (!price || price <= 0) throw new PayError('Upgrade price not configured for ' + i.tier, 400)
 

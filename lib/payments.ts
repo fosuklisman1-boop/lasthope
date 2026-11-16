@@ -2,9 +2,10 @@ import { createServerClient } from './supabase'
 import { sendWalletTopupSuccessEmail } from './email-service'
 import { sendWalletTopupSuccessSMS, sendRoleUpgradeSuccessSMS } from './sms-service'
 import { calculatePaystackFee } from './utils'
-import { roleConfig } from '@/lib/roles'
+import { roleConfig, getRoleConfig } from '@/lib/roles'
 import { placeOrder } from './orders'
-import { decideUpgradeRoleChange, needsRoleRanks } from './upgrade-role'
+import { decideUpgradeRoleChange, needsRoleRanks, rankMap, upgradeSkipMessage } from './upgrade-role'
+import { upgradeSkipAlert } from './alerts'
 
 // All GST- guest/shop orders are initialized with this fixed Paystack fee
 // percentage (see app/api/guest/purchase/initialize/route.ts).
@@ -16,6 +17,8 @@ export interface PaymentResult {
     alreadyProcessed?: boolean
     /** Upgrade completed but the role was left as-is (would have been a downgrade). */
     roleChangeSkipped?: boolean
+    /** User-facing explanation accompanying roleChangeSkipped. */
+    message?: string
 }
 
 /**
@@ -183,7 +186,6 @@ export async function processCompletedWalletPayment(reference: string, providerM
 
             // Send SMS notification
             if ((userData as any).phone_number) {
-                console.log('[PaymentProcess] Found user phone:', (userData as any).phone_number)
                 await sendWalletTopupSuccessSMS(
                     (userData as any).phone_number,
                     {
@@ -388,23 +390,50 @@ export async function processCompletedUpgradePayment(reference: string, provider
     // role write. See lib/upgrade-role.ts.
     let ranks: Record<string, number> | undefined
     if (needsRoleRanks(user.role, targetRole)) {
-        ranks = {}
+        const rows: { slug: string; rank: number }[] = []
         for (const slug of [user.role, targetRole]) {
-            const { data: roleRow } = await (supabase as any).from('roles').select('slug, rank').eq('slug', slug).maybeSingle()
-            if (roleRow && typeof roleRow.rank === 'number') ranks[slug] = roleRow.rank
+            const { data: roleRow, error: roleErr } = await (supabase as any).from('roles').select('slug, rank').eq('slug', slug).maybeSingle()
+            if (roleErr) {
+                // A transient read failure must not become a permanent skip: put the
+                // row back to pending so the next webhook/poll/sweep re-evaluates.
+                console.error(`[UpgradeProcess] roles lookup failed for payment ${payment.id}:`, roleErr.code)
+                await revertToPending(supabase, payment.id, '[UpgradeProcess]')
+                return { success: false, error: 'Failed to load roles' }
+            }
+            if (roleRow) rows.push(roleRow)
         }
+        ranks = rankMap(rows)
     }
     const decision = decideUpgradeRoleChange({ currentRole: user.role, targetRole, ranks })
     if (!decision.grant) {
         console.warn(`[UpgradeProcess] Role write skipped for payment ${payment.id}: current=${user.role} target=${targetRole} reason=${decision.reason}`)
+        const message = upgradeSkipMessage(decision.reason, getRoleConfig(targetRole).label, getRoleConfig(user.role).label)
+
+        // Mark the payment so /api/pay/status (and replays) can say "paid, role unchanged".
+        await (supabase.from('wallet_payments') as any)
+            .update({ metadata: { ...mergedMetadata, role_change: { skipped: true, reason: decision.reason, current_role: user.role } } })
+            .eq('id', payment.id)
+
         await (supabase.from('notifications') as any).insert({
             user_id: payment.user_id,
             title: 'Upgrade Payment Received',
-            message: `We received your payment for ${targetRole}, but your account already has the ${user.role} role, so it was left unchanged. Contact support if this looks wrong.`,
+            message,
             type: 'system',
             action_url: '/dashboard',
         })
-        return { success: true, roleChangeSkipped: true }
+
+        // Visible admin signal: the customer paid and got no role change.
+        const { error: alertErr } = await (supabase as any).from('admin_alerts').insert(upgradeSkipAlert({
+            paymentId: payment.id,
+            reference,
+            userId: payment.user_id,
+            currentRole: user.role,
+            targetRole,
+            reason: decision.reason,
+        }))
+        if (alertErr) console.error(`[UpgradeProcess] admin alert insert failed for payment ${payment.id}:`, alertErr.code)
+
+        return { success: true, roleChangeSkipped: true, message }
     }
 
     // 4. Update user role permanently (and activate account if suspended)
