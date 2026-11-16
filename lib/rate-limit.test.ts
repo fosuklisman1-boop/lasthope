@@ -6,7 +6,8 @@ vi.mock('./supabase', () => ({
   supabase: {},
 }))
 
-import { getTrustedClientIp, getClientIp } from './rate-limit'
+import { getTrustedClientIp, getClientIp, checkRateLimit } from './rate-limit'
+import { createServerClient } from './supabase'
 
 function req(headers: Record<string,string>) {
   return { headers: { get: (k: string) => headers[k.toLowerCase()] ?? null } } as unknown as Request
@@ -31,5 +32,30 @@ describe('getClientIp (legacy name, now the trusted implementation)', () => {
   })
   it('prefers the platform header over x-forwarded-for', () => {
     expect(getClientIp(req({ 'x-forwarded-for': '6.6.6.6', 'x-vercel-forwarded-for': '9.9.9.9' }))).toBe('9.9.9.9')
+  })
+})
+
+describe('checkRateLimit failure mode', () => {
+  const rpcResult = (r: { data: any; error: any }) => ({ rpc: () => ({ single: async () => r }) })
+
+  it('fails OPEN by default when the RPC errors (payments unaffected)', async () => {
+    vi.mocked(createServerClient).mockReturnValue(rpcResult({ data: null, error: { code: '08006' } }) as any)
+    expect(await checkRateLimit('k', 5, 60)).toMatchObject({ allowed: true })
+  })
+
+  it('fails CLOSED when asked to', async () => {
+    vi.mocked(createServerClient).mockReturnValue(rpcResult({ data: null, error: { code: '08006' } }) as any)
+    expect(await checkRateLimit('k', 5, 60, { failClosed: true })).toMatchObject({ allowed: false, remaining: 0 })
+  })
+
+  it('fails CLOSED when the client itself throws', async () => {
+    vi.mocked(createServerClient).mockImplementation(() => { throw new Error('boom') })
+    expect(await checkRateLimit('k', 5, 60, { failClosed: true })).toMatchObject({ allowed: false })
+    expect(await checkRateLimit('k', 5, 60)).toMatchObject({ allowed: true })
+  })
+
+  it('passes a real decision through unchanged', async () => {
+    vi.mocked(createServerClient).mockReturnValue(rpcResult({ data: { allowed: false, remaining: 0, retry_after_seconds: 30 }, error: null }) as any)
+    expect(await checkRateLimit('k', 5, 60, { failClosed: true })).toEqual({ allowed: false, remaining: 0, retryAfterSeconds: 30 })
   })
 })

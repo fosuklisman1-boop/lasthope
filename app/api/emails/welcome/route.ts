@@ -22,7 +22,7 @@ const accepted = () => NextResponse.json({ ok: true }, { status: 202 })
 export async function POST(request: NextRequest) {
     try {
         const ip = getTrustedClientIp(request)
-        const ipLimit = await checkRateLimit(`welcome-ip:${ip}`, 5, 600)
+        const ipLimit = await checkRateLimit(`welcome-ip:${ip}`, 5, 600, { failClosed: true })
         if (!ipLimit.allowed) {
             return NextResponse.json(
                 { error: 'Too many requests. Please try again later.' },
@@ -46,7 +46,8 @@ export async function POST(request: NextRequest) {
         // Only spend the once-per-user slot for a genuinely recent signup.
         let firstSend = false
         if (userRow && isRecentSignup(userRow.created_at, now)) {
-            firstSend = (await checkRateLimit(`welcome-once:${userRow.id}`, 1, ONCE_WINDOW_SECONDS)).allowed
+            // Fail closed: if the once-only guard cannot be checked, do not send.
+            firstSend = (await checkRateLimit(`welcome-once:${userRow.id}`, 1, ONCE_WINDOW_SECONDS, { failClosed: true })).allowed
         }
 
         const decision = decideWelcome({ user: userRow ?? null, now, firstSend })
