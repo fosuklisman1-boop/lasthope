@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { useParams, useRouter } from 'next/navigation'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
@@ -40,6 +40,8 @@ export default function OrderSummaryPage() {
     const [isLoading, setIsLoading] = useState(true)
     const [isRefreshing, setIsRefreshing] = useState(false)
     const [rateLimited, setRateLimited] = useState(false)
+    // Pending 429-retry timer, cleared on unmount / reference change.
+    const retryTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
     useEffect(() => {
         fetchOrder()
@@ -51,7 +53,11 @@ export default function OrderSummaryPage() {
             }
         }, 15000)
 
-        return () => clearInterval(interval)
+        return () => {
+            clearInterval(interval)
+            if (retryTimer.current) clearTimeout(retryTimer.current)
+            retryTimer.current = null
+        }
     }, [reference])
 
     const fetchOrder = async (isAuto = false) => {
@@ -64,7 +70,11 @@ export default function OrderSummaryPage() {
                 // Not "not found": keep what we have and retry after the server's hint.
                 setRateLimited(true)
                 const wait = Math.min(Math.max(Number(res.headers.get('Retry-After')) || 10, 5), 60)
-                setTimeout(() => fetchOrder(true), wait * 1000)
+                if (retryTimer.current) clearTimeout(retryTimer.current)
+                retryTimer.current = setTimeout(() => {
+                    retryTimer.current = null
+                    fetchOrder(true)
+                }, wait * 1000)
                 return
             }
             setRateLimited(false)
